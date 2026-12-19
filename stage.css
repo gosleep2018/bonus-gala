@@ -958,3 +958,51 @@ header .brand {
     font-size: 16px;
   }
 }
+
+#quickPrize {
+  border:1px solid #ffd67b99;
+  color:#ffe39a;
+  background:#801615d9;
+  white-space:nowrap;
+}
+#quickPrize:hover {background:#9d241e}
+dialog:has(#addPrize){width:min(580px,95vw);padding:27px 30px 24px}
+#addPrize h2 small{
+  font-size:14px; color:#ffd88b; background:#ffe7a219; border-radius:8px;
+  padding:4px 10px;vertical-align:middle; margin-left:6px;
+}
+#addPrize label{display:block;min-width:0;margin:10px 0 8px;font-weight:600;color:#ffddb2}
+#addPrize input,#addPrize select {
+  display:block; width:100%;font:normal 16px system-ui;
+  height:45px;border:1px solid #ffcc755e;border-radius:10px;
+  padding:0 12px;background:#21000775;color:#fff6df;margin-top:6px;
+}
+#addPrize option {background:#541016;color:#fff5df}
+#addPrize input:focus,#addPrize select:focus{outline:2px solid #ffcb68;outline-offset:1px}
+#addPrize .bonusPair {display:grid;grid-template-columns:1fr 1.27fr;gap:14px}
+#addPrize .presetRow,#addPrize .bonusActions{display:flex;gap:8px}
+#addPrize button{margin:0}
+#addPrize .presetRow button{font-size:14px; flex:1;white-space:nowrap;padding:8px 5px}
+#addPrize .presetRow button[aria-pressed=true]{background:#ffdc7c;color:#681015}
+#bonusSummary {border-top:1px solid #ffdd972f;padding-top:15px;margin-top:10px;font-size:16px;font-weight:600;color:#ffdf91}
+#addPrize p{font-size:14px;margin:6px 0 18px}
+#addPrize .bonusActions button{font-weight:600;min-height:44px;flex:1}
+#addPrize .bonusActions .primary {flex:1.65;background:linear-gradient(#ffeab4,#ffc45f);color:#620608}
+#lottery strong,#lottery h3 {overflow-wrap:anywhere}
+@media(min-width:791px) and (max-width:1050px){
+  header nav button{padding:6px;white-space:nowrap}
+  header .brand{font-size:1.07em}
+}
+@media(max-width:410px){
+  header {gap:3px}
+  header nav button {padding:3px}
+  header .brand {font-size:clamp(10px,3vw,12px)}
+}
+@media(max-width:620px){
+  dialog:has(#addPrize){padding:20px 15px}
+  #addPrize .bonusPair{gap:8px;grid-template-columns:0.9fr 1.4fr}
+  #addPrize .presetRow,#addPrize .bonusActions{gap:4px}
+  #addPrize .bonusActions button,#addPrize .presetRow button{font-size:13px;padding:6px 3px}
+  #addPrize input,#addPrize select {padding:0 6px;font-size:14px}
+  #addPrize p {font-size:13px}
+}

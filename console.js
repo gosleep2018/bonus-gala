@@ -99,7 +99,7 @@ async function ipad() {
       }[status];
       $("p").textContent = {
         unbound: "仅可绑定一台，换机须由主持人断开配对",
-        ready: "轻触一次，大屏同步开奖",
+        ready: r.scope ? (r.scope === "all" ? "全员加抽" : "仅未中奖") + " · 本轮 " + r.count + " 人" : "轻触一次，大屏同步开奖",
         done: "请交给下一位嘉宾，无需重新扫码",
         requested: "已发送开奖指令",
         idle: "请保留此页面，全场共用同一台 iPad",
@@ -156,12 +156,13 @@ async function exportSheet(type) {
   await excel();
   const book = new ExcelJS.Workbook(),
     ws = book.addWorksheet("年会");
-  ws.addRow(cols[type]);
+  const withExtra = type === "wins" && S.wins.some((w) => w.extra);
+  ws.addRow(withExtra ? [...cols.wins, "抽奖范围", "奖项序号"] : cols[type]);
   const list =
     type === "people"
       ? [["林晓", "微光", "star1@example.com", "0308", "产品部"]]
       : type === "prizes"
-        ? S.prizes.map((p) => [p.name, p.gift, p.total, p.batch])
+        ? S.prizes.filter((p) => !p.extra).map((p) => [p.name, p.gift, p.total, p.batch])
         : S.wins.map((w) => {
             let p = S.people.find((p) => p.id === w.id);
             return [
@@ -171,6 +172,7 @@ async function exportSheet(type) {
               p.nick,
               p.dept,
               new Date(w.time).toLocaleString("zh-CN"),
+              ...(withExtra ? [prizeScope(S.prizes[w.index]), w.index + 1] : []),
             ];
           });
   list.forEach((r) => ws.addRow(r));
@@ -212,7 +214,7 @@ async function importSheet(type, file) {
           rows.length +
           " 行数据替换当前" +
           (type === "people" ? "名单" : "奖品") +
-          "？",
+          (type === "prizes" && S.prizes.some((p) => p.extra) ? "？已添加的临时奖项将保留。" : "？"),
       ) &&
       (await command(type, { rows }))
     )
@@ -332,7 +334,7 @@ function panel(tab) {
       I("download") +
       "导出中奖名单</button>共 " +
       S.wins.length +
-      " 人</div>" +
+      " 份 · " + new Set(S.wins.map((w) => w.id)).size + " 人</div>" +
       S.wins
         .map((w) => {
           let p = S.people.find((p) => p.id === w.id);
@@ -346,7 +348,7 @@ function panel(tab) {
             "<small>" +
             safe(p.dept) +
             "</small></div><b>" +
-            safe(w.prize) +
+            (w.extra ? "加奖 · " : "") + safe(w.prize) +
             " · " +
             safe(w.gift) +
             "</b></div>"
@@ -356,10 +358,11 @@ function panel(tab) {
     $("#download").onclick = () => exportSheet(tab);
   } else {
     const roster = tab === "people",
-      can = is && (!roster || !d);
+      can = is && (roster ? !d : !S.wins.length);
     let tools =
-      '<div class="tools"><button id="download">' +
-      I("download") +
+      '<div class="tools">' +
+      (!roster && is ? '<button id="addFromList" class="primary">＋ 临时加奖</button>' : '') +
+      '<button id="download">' + I("download") +
       "下载模板</button>" +
       (can
         ? '<button id="upload">' +
@@ -432,8 +435,8 @@ function panel(tab) {
         tools +
         "<p>共 " +
         S.prizes.reduce((a, p) => a + p.total, 0) +
-        " 份 · 按表格顺序抽取，每人限中一次。" +
-        (S.wins.length ? "已开奖，奖单锁定。" : "") +
+        " 份 · 常规奖每人限中一次，临时奖项独立抽取。" +
+        (S.wins.length ? "已开奖，可追加奖品，原奖单不可替换。" : "") +
         "</p>" +
         S.prizes
           .map(
@@ -442,19 +445,150 @@ function panel(tab) {
               safe(p.name) +
               " · " +
               safe(p.gift) +
-              "<small>每轮 " +
+              "<small>" + prizeScope(p) + " · 每轮 " +
               p.batch +
               " 人</small></div><b>剩余 " +
               remaining(i) +
               " / " +
               p.total +
-              "</b></div>",
+              "</b>" +
+              (is && remaining(i) ? '<button data-select-prize="' + i + '">切换</button>' : '') + "</div>",
           )
           .join("");
     $("#download").onclick = () => exportSheet(tab);
+    if (!roster && is) {
+      $("#addFromList").onclick = () => quickPrize(true);
+      document.querySelectorAll("[data-select-prize]").forEach((btn) => {
+        btn.onclick = () => {
+          const msg = prizeBusy();
+          if (msg) { $("#alert").textContent = msg; return; }
+          selectPrize(Number(btn.dataset.selectPrize));
+        };
+      });
+    }
     if (can) {
       $("#upload").onclick = () => $("#file").click();
       $("#file").onchange = () => importSheet(tab, $("#file").files[0]);
     }
   }
+}
+
+function prizeBusy() {
+  if (phase || (boundPad() && S.pad.status === "requested"))
+    return "请先完成本轮开奖";
+  if (boundPad() && S.pad.status === "ready")
+    return "本轮已授权，请先撤销授权或完成本轮";
+  return "";
+}
+
+function selectPrize(index) {
+  $("dialog").close();
+  idx = index;
+  toggle(true);
+}
+
+function quickPrize(fromList = false) {
+  if (!S?.admin || phase || pause) return;
+  const busy = prizeBusy();
+  if (busy) {
+    if (fromList) $("#alert").textContent = busy;
+    else toast(busy);
+    return;
+  }
+  const requestId = crypto.randomUUID();
+  popup(`
+    <form id="addPrize" autocomplete="off">
+      <h2>临时加奖 <small>${S.demo ? "彩排" : "正式"}</small></h2>
+      <label>奖品名称<input name="gift" id="bonusGift" maxlength="32" required
+        placeholder="输入奖品，或选择下方红包" autofocus></label>
+      <div class="presetRow" aria-label="常用奖品">
+        ${[200,500,1000].map(n=>'<button type="button" data-gift="'+n+'">'+n+' 元红包</button>').join("")}
+      </div>
+      <div class="bonusPair">
+        <label>份数<input name="total" type="number" inputmode="numeric" min="1" max="50" required value="1"></label>
+        <label>每轮抽取<input name="batch" type="number" inputmode="numeric" min="1" max="50" placeholder="一次抽完"></label>
+      </div>
+      <div class="presetRow" aria-label="常用份数">
+        ${[1,2,3,5,10].map(n=>'<button type="button" data-qty="'+n+'">'+n+' 份</button>').join("")}
+      </div>
+      <div class="bonusPair">
+        <label>奖项名称<input name="title" maxlength="16" value="加码奖" required></label>
+        <label>参与范围<select name="scope">
+          <option value="all">全体已签到（含已中奖）</option>
+          <option value="unwon">仅未中奖者</option>
+        </select></label>
+      </div>
+      <div id="bonusSummary" aria-live="polite"></div>
+      <p>本奖每人限中一次，不影响常规奖。保存后不会自动开奖。</p>
+      <div class="bonusActions">
+        <button type="submit" class="primary" id="jumpBonus">加奖并切换</button>
+        <button type="submit" id="saveBonus">仅保存</button>
+        <button type="button" id="cancelBonus">取消</button>
+      </div>
+    </form>`);
+  const form = $("#addPrize"), fields = form.elements;
+  const cancel = () => fromList ? panel("prizes") : $("dialog").close();
+  $("#cancelBonus").onclick = cancel;
+  let saving = false;
+  function data() {
+    const total = Number(fields.total.value);
+    return {requestId, gift: fields.gift.value.trim(), name: fields.title.value.trim(),
+      scope: fields.scope.value, total, batch: Number(fields.batch.value || total)};
+  }
+  form.oninput = () => {
+    const {scope,total,batch} = data();
+    const available = signed().filter(p=>scope === "all" || !S.wins.some(w=>w.id === p.id)).length;
+    const valid = Number.isInteger(total) && total >= 1 && total <= 50 &&
+      Number.isInteger(batch) && batch >= 1 && batch <= total;
+    fields.batch.max = String(total || 50);
+    const msg = prizeBusy();
+    $("#bonusSummary").textContent = msg || (!valid ? "份数限 1 至 50，每轮人数不能超过份数。" :
+      (scope==="all" ? "全员加抽" : "仅未中奖") + " · 可参与 " + available + " 人 · 本轮抽 " +
+      Math.min(available,batch) + " 人" + (total>available ? "，还有 " + (total-available) + " 份需等更多人签到。" : "，共 " + Math.ceil(total/batch) + " 轮。"));
+    for (const b of form.querySelectorAll("[data-qty]"))
+      b.setAttribute("aria-pressed",String(Number(b.dataset.qty)===total));
+    $("#jumpBonus").disabled = saving || !available || !!msg;
+    $("#saveBonus").disabled = saving || !!msg;
+  };
+  for (const b of form.querySelectorAll("[data-gift]")) b.onclick = () => {
+    fields.gift.value = b.dataset.gift + " 元红包";
+    form.oninput();
+  };
+  for (const b of form.querySelectorAll("[data-qty]")) b.onclick = () => {
+    fields.total.value = b.dataset.qty;
+    form.oninput();
+  };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (saving || pause || phase || prizeBusy()) return;
+    const payload = data();
+    if (!payload.name || !payload.gift) {
+      $("#alert").textContent = "请填写奖项和奖品名称";
+      return;
+    }
+    const jump = event.submitter?.id !== "saveBonus";
+    if (jump && $("#jumpBonus").disabled) return;
+    saving = true;
+    const dialog = $("dialog");
+    dialog.oncancel = e => e.preventDefault();
+    $("#close").disabled = true;
+    for (const el of fields) el.disabled = true;
+    $("#alert").textContent = "正在保存…";
+    const result = await command("addPrize", payload);
+    dialog.oncancel = null;
+    $("#close").disabled = false;
+    saving = false;
+    if (!result) {
+      for (const el of fields) el.disabled = false;
+      form.oninput();
+      return;
+    }
+    const index = result.prizes.findIndex(p=>p.extra===requestId);
+    if (index < 0) return location.reload();
+    if (jump && !prizeBusy()) selectPrize(index);
+    else cancel();
+    toast("已追加 " + result.prizes[index].gift + " × " + result.prizes[index].total + " 份");
+  };
+  form.oninput();
+  fields.gift.focus();
 }

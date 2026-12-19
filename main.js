@@ -177,11 +177,9 @@ async function mobile() {
           " · " +
           safe(p.nick) +
           "</h3><p>" +
-          safe(
-            p.win
-              ? "恭喜获得" + p.win.prize + " · " + p.win.gift
-              : "已加入抽奖名单，祝你好运！",
-          ) +
+          (p.win ? (p.wins || [p.win]).map((w) =>
+            safe((w.extra ? "加奖获得" : "恭喜获得") + w.prize + " · " + w.gift)
+          ).join("<br>") : "已加入抽奖名单，祝你好运！") +
           '</p><button id="refresh">查看中奖结果</button><button id="back">返回</button>';
         $("#refresh").onclick = () => run("match");
         $("#back").onclick = () => location.reload();
@@ -229,7 +227,7 @@ async function mobile() {
 }
 function stage() {
   app.innerHTML =
-    '<canvas id="sky"></canvas><header><div class="brand" id="brand"></div><span id="badge"></span><nav><button id="remoteBtn" hidden></button><button id="records">' +
+    '<canvas id="sky"></canvas><header><div class="brand" id="brand"></div><span id="badge"></span><nav><button id="quickPrize" hidden title="临时加奖 (A)" aria-label="临时加奖" aria-keyshortcuts="A"><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round"><path d="M5 12h14M12 5v14"/></svg>临时加奖</button><button id="remoteBtn" hidden></button><button id="records">' +
     I("trophy") +
     '中奖名单</button><button id="manage">' +
     I("settings-2") +
@@ -283,6 +281,7 @@ function stage() {
     if (!p) return toast("全员已签到");
     await command("sign", { id: p.id });
   };
+  $("#quickPrize").onclick = () => quickPrize();
   $("#remoteBtn").onclick = pair;
   $("#qbox").onclick = showQr;
   $("#manage").onclick = () => panel("settings");
@@ -290,7 +289,13 @@ function stage() {
   $("#close").onclick = () => $("dialog").close();
   document.addEventListener("pointerdown", soundOn, { once: true });
   document.onkeydown = (e) => {
-    if ($("dialog").open || e.repeat || !draw) return;
+    if ($("dialog").open || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === "KeyA" && S?.admin && !phase) {
+      e.preventDefault();
+      quickPrize();
+      return;
+    }
+    if (!draw) return;
     if (["Space", "ArrowRight", "PageDown"].includes(e.code)) {
       e.preventDefault();
       if (!phase) startDraw();
@@ -343,8 +348,14 @@ function signed() {
 function remaining(i) {
   return S.prizes[i].total - S.wins.filter((w) => w.index === i).length;
 }
-function pool() {
-  return signed().filter((p) => !S.wins.some((w) => w.id === p.id));
+function pool(index = idx) {
+  const prize = S.prizes[index];
+  return signed().filter((p) => !S.wins.some((w) => w.id === p.id &&
+    (!prize?.extra ? !S.prizes[w.index]?.extra : prize.scope === "unwon" || w.index === index)
+  ));
+}
+function prizeScope(prize) {
+  return prize.extra ? (prize.scope === "all" ? "全员加抽" : "仅未中奖") : "常规奖";
 }
 function boundPad() {
   return !!S?.pad?.owner && S.pad.expires > Date.now();
@@ -367,6 +378,7 @@ function refresh() {
   $("#sim").hidden = !draw && !S.demo;
   $("#next").innerHTML = draw ? I("play") + "开始抽奖" : I("gift") + "进入抽奖";
   const linked = boundPad();
+  $("#quickPrize").hidden = !S.admin;
   $("#remoteBtn").hidden = !S.admin;
   $("#remoteBtn").innerHTML =
     I("scan-line") +
@@ -405,7 +417,7 @@ function refresh() {
     Math.min(left, p.batch, pool().length) +
     "</b> 人 · 剩余 " +
     left +
-    " 份</p><p>可参与 " +
+    " 份</p><p>" + (p.extra ? prizeScope(p) + " · " : "") + "可参与 " +
     pool().length +
     " 人</p>";
   $("#prev").onclick = () => choose(-1);
@@ -436,9 +448,11 @@ function apply(r) {
   if (!r.admin)
     S.wins = [
       ...r.wins,
-      ...localWins.filter((w) => !r.wins.some((x) => x.id === w.id)),
+      ...localWins.filter((w) => !r.wins.some((x) => x.id === w.id &&
+        (x.index === w.index || (!r.prizes[x.index]?.extra && !r.prizes[w.index]?.extra)))) ,
     ];
   refresh();
+  if ($("dialog").open && $("#addPrize")) $("#addPrize").oninput();
   if (!phase && !draw) window.enterGroup(added);
 }
 async function poll() {
@@ -531,6 +545,7 @@ async function startDraw() {
     winners = Array.from({ length: n }, () => ({
       id: a.splice(Math.floor(Math.random() * a.length), 1)[0].id,
       index: idx,
+      ...(p.extra ? { extra: true, scope: p.scope } : {}),
       prize: p.name,
       gift: p.gift,
       time: Date.now(),
@@ -583,7 +598,7 @@ function finishRound() {
   $("#win").hidden = true;
   document.body.classList.remove("spinning");
   if (!remaining(idx)) {
-    let j = S.prizes.findIndex((_, i) => remaining(i));
+    let j = S.prizes.findIndex((_, i) => remaining(i) && pool(i).length);
     if (j >= 0) idx = j;
   }
   refresh();
